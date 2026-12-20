@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Carrera de canicas LIVE</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0b1a;overflow:hidden;font-family:system-ui,sans-serif}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+  canvas{width:min(100vw,calc(100vh*9/16));height:min(100vh,calc(100vw*16/9));background:#12122b}
+  #test{position:fixed;left:0;right:0;bottom:0;display:none;gap:6px;flex-wrap:wrap;padding:8px;background:#000b;z-index:5}
+  #test button{flex:1 1 30%;padding:10px 4px;font-size:14px;border-radius:8px;border:0}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="540" height="960"></canvas></div>
+<div id="test"></div>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 540, H = 960, FINISH = 800, G = 900, PR = 9, MAX = 80;
+
+// ---------- Mapa ----------
+const spinners = [
+  { cx: 135, cy: 480, L: 110, w: 2.2, a: 0 },
+  { cx: 405, cy: 480, L: 110, w: -2.2, a: 1 },
+];
+let pegs = [];
+for (let r = 0; r < 8; r++) {
+  const y = 230 + r * 68;
+  for (let x = (r % 2 ? 90 : 45); x <= W - 30; x += 90) pegs.push({ x, y });
+}
+pegs = pegs.filter(p => spinners.every(s => Math.hypot(p.x - s.cx, p.y - s.cy) > 75));
+
+// ---------- Estado ----------
+let marbles = [], particles = [], toasts = [], queue = [];
+let joined = new Set();
+let donors = {}, wins = {};
+let state = 'race', winner = null, winTimer = 0, botTimer = 0;
+let likeBar = 0, windFlash = 0;
+const botNames = ['Luna','Max','Nova','Kiko','Zeta','Pixel','Rayo','Coco','Turbo','Bruno','Mía','Leo'];
+
+const clean = s => String(s || 'alguien').slice(0, 14);
+function colorOf(name) {
+  let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h},85%,55%)`;
+}
+
+function spawn(name, kind = 'normal', bot = false) {
+  if (state !== 'race') { queue.push([name, kind, bot]); return; }
+  if (marbles.length >= MAX) {
+    const i = marbles.findIndex(m => m.bot);
+    marbles.splice(i >= 0 ? i : 0, 1);
+  }
+  joined.add(name);
+  const m = {
+    name, bot, kind,
+    x: 40 + Math.random() * (W - 80), y: 40 + Math.random() * 30,
+    vx: (Math.random() - .5) * 120, vy: 0, r: 14, g: 1, stuck: 0,
+    color: colorOf(name),
+  };
+  if (kind === 'turbo') { m.r = 16; m.g = 1.2; }
+  if (kind === 'giant') { m.r = 30; m.g = 1.05; }
+  if (kind === 'rain')  { m.r = 10; }
+  marbles.push(m);
+}
+
+function toast(t) { toasts.push({ t, life: 4 }); if (toasts.length > 4) toasts.shift(); }
+
+// ---------- Eventos (TikTok o botones de prueba) ----------
+function handle(ev) {
+  const u = clean(ev.user);
+  if (ev.type === 'gift') {
+    const d = ev.diamonds || 1;
+    donors[u] = (donors[u] || 0) + d;
+    let label;
+    if (d >= 500) { for (let i = 0; i < 12; i++) spawn(u, 'rain'); label = '¡LLUVIA de canicas!'; }
+    else if (d >= 50) { spawn(u, 'giant'); label = '¡CANICA GIGANTE!'; }
+    else if (d >= 5) { spawn(u, 'turbo'); label = '¡Canica turbo!'; }
+    else { spawn(u, 'normal'); label = 'Nueva canica'; }
+    toast(`🎁 ${u}: ${ev.giftName || 'regalo'}${ev.count > 1 ? ' x' + ev.count : ''} → ${label}`);
+  } else if (ev.type === 'like') {
+    likeBar += ev.count || 1;
+    if (likeBar >= 100) { likeBar = 0; wind(); toast('💨 ¡Viento por los likes!'); }
+  } else if (ev.type === 'chat') {
+    if (!joined.has(u)) spawn(u, 'normal');
+  } else if (ev.type === 'follow') {
+    spawn(u, 'turbo'); toast(`➕ ${u} siguió → canica turbo`);
+  }
+}
+
+function wind() {
+  windFlash = 1;
+  for (const m of marbles) { m.vy -= 450 + Math.random() * 250; m.vx += (Math.random() - .5) * 600; }
+}
+
+// Conexión al servidor (si no existe, el juego sigue funcionando solo)
+try {
+  const es = new EventSource('/events');
+  es.onmessage = e => { try { handle(JSON.parse(e.data)); } catch (_) {} };
+} catch (_) {}
+
+// Modo prueba: añade ?test a la URL
+if (location.search.includes('test')) {
+  const t = document.getElementById('test'); t.style.display = 'flex';
+  const rnd = () => 'Fan' + Math.floor(Math.random() * 99);
+  [
+    ['🌹 Rosa (1)', () => handle({ type: 'gift', user: rnd(), giftName: 'Rose', count: 1, diamonds: 1 })],
+    ['⚡ Turbo (10)', () => handle({ type: 'gift', user: rnd(), giftName: 'Finger Heart', count: 1, diamonds: 10 })],
+    ['🦁 Gigante (99)', () => handle({ type: 'gift', user: rnd(), giftName: 'Lion', count: 1, diamonds: 99 })],
+    ['🌧️ Lluvia (1000)', () => handle({ type: 'gift', user: rnd(), giftName: 'Universe', count: 1, diamonds: 1000 })],
+    ['❤️ +50 likes', () => handle({ type: 'like', user: rnd(), count: 50 })],
+    ['💬 Comentario', () => handle({ type: 'chat', user: rnd(), text: 'hola' })],
+  ].forEach(([label, fn]) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; t.appendChild(b); });
+}
+
+// ---------- Física ----------
+function hitPoint(m, px, py, pvx, pvy, rad, rest) {
+  const dx = m.x - px, dy = m.y - py, d = Math.hypot(dx, dy), min = m.r + rad;
+  if (d >= min || d === 0) return;
+  const nx = dx / d, ny = dy / d;
+  m.x = px + nx * min; m.y = py + ny * min;
+  const vn = (m.vx - pvx) * nx + (m.vy - pvy) * ny;
+  if (vn < 0) { m.vx -= (1 + rest) * vn * nx; m.vy -= (1 + rest) * vn * ny; }
+}
+
+function hitSpinner(m, s) {
+  const dx = Math.cos(s.a) * s.L / 2, dy = Math.sin(s.a) * s.L / 2;
+  const x1 = s.cx - dx, y1 = s.cy - dy, ex = 2 * dx, ey = 2 * dy;
+  let t = ((m.x - x1) * ex + (m.y - y1) * ey) / (ex * ex + ey * ey);
+  t = Math.max(0, Math.min(1, t));
+  const qx = x1 + ex * t, qy = y1 + ey * t;
+  hitPoint(m, qx, qy, -s.w * (qy - s.cy), s.w * (qx - s.cx), 6, .5);
+}
+
+function step(dt) {
+  for (const s of spinners) s.a += s.w * dt;
+  for (const m of marbles) {
+    m.vy += G * m.g * dt; m.x += m.vx * dt; m.y += m.vy * dt;
+    const sp = Math.hypot(m.vx, m.vy);
+    if (sp > 1100) { m.vx *= 1100 / sp; m.vy *= 1100 / sp; }
+    if (m.x < m.r) { m.x = m.r; m.vx = Math.abs(m.vx) * .6; }
+    if (m.x > W - m.r) { m.x = W - m.r; m.vx = -Math.abs(m.vx) * .6; }
+    if (m.y < m.r && m.vy < 0) { m.y = m.r; m.vy = Math.abs(m.vy) * .5; }
+    for (const p of pegs) hitPoint(m, p.x, p.y, 0, 0, PR, .55);
+    for (const s of spinners) hitSpinner(m, s);
+    // anti-atasco
+    if (sp < 8) { m.stuck += dt; if (m.stuck > .8) { m.vx += (Math.random() - .5) * 220; m.vy -= 60; m.stuck = 0; } }
+    else m.stuck = 0;
+    if (state === 'race' && m.y >= FINISH) win(m);
+  }
+  for (let i = 0; i < marbles.length; i++) for (let j = i + 1; j < marbles.length; j++) {
+    const a = marbles[i], b = marbles[j];
+    const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy), min = a.r + b.r;
+    if (d >= min || d === 0) continue;
+    const nx = dx / d, ny = dy / d, ov = min - d, ma = a.r * a.r, mb = b.r * b.r, tot = ma + mb;
+    a.x += nx * ov * mb / tot; a.y += ny * ov * mb / tot;
+    b.x -= nx * ov * ma / tot; b.y -= ny * ov * ma / tot;
+    const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+    if (vn < 0) {
+      const j2 = -(1.6) * vn / (1 / ma + 1 / mb);
+      a.vx += j2 / ma * nx; a.vy += j2 / ma * ny;
+      b.vx -= j2 / mb * nx; b.vy -= j2 / mb * ny;
+    }
+  }
+}
+
+function win(m) {
+  state = 'win'; winner = m; winTimer = 5;
+  if (!m.bot) wins[m.name] = (wins[m.name] || 0) + 1;
+  for (let i = 0; i < 120; i++) particles.push({
+    x: W / 2, y: 400, vx: (Math.random() - .5) * 700, vy: -Math.random() * 700 - 100,
+    life: 2.5 + Math.random(), color: `hsl(${Math.random() * 360},90%,60%)`,
+  });
+}
+
+function resetRound() {
+  marbles = []; joined = new Set(); state = 'race'; winner = null;
+  const q = queue; queue = [];
+  for (const [n, k, b] of q) spawn(n, k, b);
+}
+
+function update(dt) {
+  if (state === 'win') { winTimer -= dt; if (winTimer <= 0) resetRound(); }
+  if (state === 'race') {
+    botTimer -= dt;
+    if (marbles.length < 8 && botTimer <= 0) {
+      spawn('🤖 ' + botNames[Math.floor(Math.random() * botNames.length)], 'normal', true);
+      botTimer = .4;
+    }
+  }
+  for (const p of particles) { p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  particles = particles.filter(p => p.life > 0);
+  toasts.forEach(t => t.life -= dt); toasts = toasts.filter(t => t.life > 0);
+  windFlash = Math.max(0, windFlash - dt * 1.5);
+}
+
+// ---------- Dibujo ----------
+function outlined(text, x, y, font, fill = '#fff', align = 'center') {
+  ctx.font = font; ctx.textAlign = align; ctx.lineWidth = 4; ctx.strokeStyle = '#000c';
+  ctx.strokeText(text, x, y); ctx.fillStyle = fill; ctx.fillText(text, x, y);
+}
+const top3 = o => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+function draw() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#1a1a40'); g.addColorStop(1, '#0d0d22');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (windFlash > 0) { ctx.fillStyle = `rgba(120,200,255,${windFlash * .25})`; ctx.fillRect(0, 0, W, H); }
+
+  // pinchos
+  ctx.fillStyle = '#8f9bff';
+  for (const p of pegs) { ctx.beginPath(); ctx.arc(p.x, p.y, PR, 0, 7); ctx.fill(); }
+  // aspas
+  ctx.strokeStyle = '#ff6ec7'; ctx.lineWidth = 12; ctx.lineCap = 'round';
+  for (const s of spinners) {
+    const dx = Math.cos(s.a) * s.L / 2, dy = Math.sin(s.a) * s.L / 2;
+    ctx.beginPath(); ctx.moveTo(s.cx - dx, s.cy - dy); ctx.lineTo(s.cx + dx, s.cy + dy); ctx.stroke();
+  }
+  // meta
+  for (let i = 0; i < W / 15; i++) for (let j = 0; j < 2; j++) {
+    ctx.fillStyle = (i + j) % 2 ? '#fff' : '#111'; ctx.fillRect(i * 15, FINISH + j * 15, 15, 15);
+  }
+  // canicas
+  for (const m of marbles) {
+    ctx.save();
+    if (m.kind === 'turbo') { ctx.shadowColor = '#ffd400'; ctx.shadowBlur = 18; }
+    if (m.kind === 'giant') { ctx.shadowColor = '#fff'; ctx.shadowBlur = 12; }
+    ctx.fillStyle = m.color; ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#fff6'; ctx.beginPath(); ctx.arc(m.x - m.r * .3, m.y - m.r * .3, m.r * .3, 0, 7); ctx.fill();
+    if (m.kind === 'turbo') { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, 7); ctx.stroke(); }
+    if (m.kind !== 'rain') outlined(m.name, m.x, m.y - m.r - 5, 'bold 13px system-ui');
+  }
+  // confeti
+  for (const p of particles) { ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 7, 7); }
+
+  // HUD superior
+  outlined('🏁 CARRERA DE CANICAS', W / 2, 135, 'bold 30px system-ui');
+  ctx.fillStyle = '#0008'; ctx.fillRect(120, 148, 300, 16);
+  ctx.fillStyle = '#4fc3ff'; ctx.fillRect(120, 148, 300 * Math.min(1, likeBar / 100), 16);
+  outlined('❤️ Likes = viento', W / 2, 190, 'bold 14px system-ui');
+  toasts.forEach((t, i) => outlined(t.t, W / 2, 218 + i * 24, 'bold 15px system-ui', '#ffe66d'));
+
+  // Marcadores (debajo de la meta)
+  outlined('💎 Top donantes', 20, 842, 'bold 16px system-ui', '#ffd400', 'left');
+  top3(donors).forEach(([n, v], i) => outlined(`${i + 1}. ${n} (${v})`, 20, 865 + i * 22, '15px system-ui', '#fff', 'left'));
+  outlined('🏆 Victorias', W - 20, 842, 'bold 16px system-ui', '#7dff9b', 'right');
+  top3(wins).forEach(([n, v], i) => outlined(`${i + 1}. ${n} (${v})`, W - 20, 865 + i * 22, '15px system-ui', '#fff', 'right'));
+  outlined('🎁 Regalos = canicas especiales · 💬 Comenta para unirte', W / 2, 940, 'bold 14px system-ui');
+
+  // Banner ganador
+  if (state === 'win' && winner) {
+    ctx.fillStyle = '#000a'; ctx.fillRect(0, 330, W, 140);
+    outlined('🏆 ¡GANA!', W / 2, 390, 'bold 40px system-ui', '#ffd400');
+    outlined(winner.name, W / 2, 440, 'bold 36px system-ui', winner.color);
+  }
+}
+
+// ---------- Bucle ----------
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  acc += dt;
+  while (acc >= 1 / 120) { step(1 / 120); acc -= 1 / 120; }
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

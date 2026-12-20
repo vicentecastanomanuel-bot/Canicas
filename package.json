@@ -1,0 +1,15 @@
+{
+  "name": "tiktok-live-canicas",
+  "version": "1.0.0",
+  "description": "Juego de canicas que se juega solo y reacciona a los regalos de TikTok LIVE",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "1.2.3"
+  }
+}
